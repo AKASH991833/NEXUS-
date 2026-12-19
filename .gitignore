@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+runtime/
+.venv/
+*.part
+NEXUS-Windows-x64.zip

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Nexus · Local workspace</title
+  ><link rel="stylesheet" href="/style.css" />
+  <header>
+    <strong><i>↗</i> NEXUS</strong><small id="role">LOCAL WORKSPACE</small
+    ><span id="status">Connecting…</span>
+  </header>
+  <main>
+    <div id="error" role="alert"></div>
+    <section id="pair" hidden>
+      <div>
+        <small>01 / CONNECT</small>
+        <h1>Bring your phone<br />into the <em>workspace.</em></h1>
+        <p>
+          Join the same private Wi-Fi or hotspot. Scan the code with your phone
+          camera and open the link.
+        </p>
+        <label
+          >Network address
+          <select id="ip"></select
+        ></label>
+        <p class="fine">
+          Use a trusted network only. Local HTTP traffic is unencrypted.
+        </p>
+      </div>
+      <article>
+        <img id="qr" alt="One-time pairing code" /><b>Scan to connect</b>
+        <p id="ttl"></p>
+        <button id="refresh">New code ↻</button>
+      </article>
+    </section>
+    <section id="desk" hidden>
+      <div class="line">
+        <div>
+          <small id="tag"></small>
+          <h1>Shared space</h1>
+        </div>
+        <button id="end">Disconnect</button>
+      </div>
+      <div id="drop">
+        <div>
+          <b id="prompt"></b>
+          <p id="hint"></p>
+        </div>
+        <div class="actions">
+          <button id="live">Share live</button
+          ><button class="primary" id="send">↑ Send files</button>
+        </div>
+      </div>
+      <input type="file" multiple hidden id="picker" />
+      <div id="queue"></div>
+      <div class="grid">
+        <section class="panel">
+          <div class="line">
+            <h2>Files <span id="count"></span></h2>
+            <input
+              id="search"
+              type="search"
+              placeholder="Search files"
+              aria-label="Search files"
+            />
+          </div>
+          <div id="list"></div>
+        </section>
+        <aside class="panel">
+          <small>SHARED NOTE</small>
+          <h2>Pass a message</h2>
+          <textarea
+            maxlength="8000"
+            id="msg"
+            aria-label="Shared text"
+            placeholder="Paste text or a link…"
+          ></textarea>
+          <div class="actions">
+            <button id="copy">Copy</button
+            ><button id="share">Share text ↗</button>
+          </div>
+          <p id="feedback"></p>
+          <hr />
+          <b>Session tips</b>
+          <p id="tips"></p>
+        </aside>
+      </div>
+    </section>
+    <footer>
+      NEXUS &nbsp; / &nbsp; LOCAL ONLY &nbsp; · &nbsp; Use private Wi-Fi.
+      Traffic is unencrypted.
+    </footer>
+  </main>
+  <dialog>
+    <button id="close">Close ×</button>
+    <div id="media"></div>
+  </dialog>
+  <script src="/app.js"></script>
+</html>
