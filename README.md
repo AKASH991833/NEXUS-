@@ -1,4 +1,4 @@
-# NEXUS Desktop
+# NEXUS Desktop 2.0 beta
 
 A native desktop file hub for a PC and one phone on a trusted Wi-Fi network. Start the Windows program, scan a one-time QR and choose which files to expose. Your PC runs a Qt desktop window with a notification-area icon. Only the phone uses a browser.
 
@@ -14,6 +14,22 @@ A native desktop file hub for a PC and one phone on a trusted Wi-Fi network. Sta
 6. **Disconnect** से सेशन खत्म करें। **Hide to tray** से बैकग्राउंड में चलता रहेगा। विंडो बंद करने या ट्रे में **Quit** चुनने से सर्वर बंद होगा।
 
 **सावधानी** — इस वर्ज़न का लोकल HTTP ट्रैफिक एन्क्रिप्टेड नहीं है। सिर्फ अपने भरोसेमंद नेटवर्क पर इस्तेमाल करें। पब्लिक Wi-Fi या संवेदनशील फाइलों के लिए इस्तेमाल न करें।
+
+## Storage and transfer recovery
+
+**अपनी ड्राइव चुनें** — PC पर **Storage → Change folder** में D: या दूसरी ड्राइव का फोल्डर चुनें। अगली फाइल वहीं सेव होगी। पुरानी फाइलें अपनी जगह रहेंगी। चालू ट्रांसफर को पहले पूरा या Cancel करें।
+
+![Storage settings with a folder picker and a free-space meter](docs/storage.png)
+
+**बीच में कनेक्शन टूट जाए तो** — खुले टैब में Resume दबाएँ। अगर PC रीस्टार्ट हुआ है, तो उसी PC address और port पर नए QR से जुड़ें। उसी फोन के उसी ब्राउज़र में Send files से वही फाइल फिर चुनें। पहले जैसा inbox रखें। पहले मिले सही हिस्से दोबारा नहीं भेजने पड़ेंगे।
+
+<img src="docs/resumed.png" width="300" alt="The phone reports that 28 MiB of the 65 MiB test file were reused">
+
+- Desktop Storage remembers your inbox for the next launch. An explicit NEXUS_HOME overrides the saved preference. Keep the selected drive connected. If it is unavailable on startup, check the warning and choose a new folder.
+- Phone-to-PC **Send files** uploads use 4 MiB blocks. New blocks are checked using CRC32 before writing. Reselecting a file with the same name and size rechecks saved blocks and transmits changed or missing data. This can save network traffic but still reads local data. CRC32 detects accidental changes and is not a security guarantee.
+- For recovery across restarts, keep the same phone browser profile, site data, host address, port and inbox. A temporary ticket keyed by filename and size stays in browser storage while incomplete. Changing networks, private browsing or clearing storage can prevent recovery. Live sharing and PC-to-phone downloads do not have this restart feature.
+- **Cancel** discards an active partial upload. Disconnecting preserves recoverable partial data on the PC. Use **Storage → Clear inactive partial files** to discard abandoned uploads after disconnecting. This asks for confirmation and skips completed files.
+- Search by name or filter by PC, Inbox and Live phone. Desktop shows incoming progress and average speed. Mobile shows free space on the PC, estimated time left and a completion receipt.
 
 ## Shared workspace
 
@@ -71,7 +87,10 @@ python -m pip install -r requirements.txt playwright pillow zxing-cpp
 python -m playwright install chromium
 python tests/native.py
 python tests/browser.py
+python tests/recovery.py
 ~~~
+
+The recovery test interrupted a 65 MiB upload after 32 MiB, disconnected, restarted the server, and changed a block in the source file. The server reused 28 MiB and received 37 MiB after restart. A byte-for-byte comparison passed.
 
 Tests regenerate screenshots. The Qt + Chromium test decodes the displayed QR, transfers files both ways, reads a byte range through WebDAV, rejects writes and verifies revocation. The browser suite tests QR reuse, previews, 9 MiB delivery, duplicate and empty files, text and downloads. Set CHROME to use an existing Chromium executable.
 

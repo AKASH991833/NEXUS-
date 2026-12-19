@@ -34,6 +34,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert window.grab().save("docs/" + name + ".png")
 
     capture("connect")
+
+    def storage_snapshot():
+        dialog = app.activeModalWidget()
+        dialog.grab().save("docs/storage.png")
+        dialog.accept()
+
+    d.QTimer.singleShot(90, storage_snapshot)
+    window.storage()
+    new_inbox = Path(tmp) / "selected"
+    new_inbox.mkdir()
+    d.change_inbox(new_inbox)
+    assert n.ROOT == new_inbox
     qr = zxingcpp.read_barcode(Image.open("docs/connect.png"))
     assert qr
     with sync_playwright() as p:
@@ -81,6 +93,7 @@ with tempfile.TemporaryDirectory() as tmp:
         d.read_file(window.rows[0], buf, lambda _: None)
         assert buf.getvalue() == data
         send("send", "Meeting notes.txt", b"Test note")
+        assert next(new_inbox.rglob("Meeting notes.txt")).read_bytes() == b"Test note"
         window.add([Path("README.md")], window.session)
         phone.locator("#list").get_by_text("README.md", exact=True).wait_for()
         with phone.expect_download() as dl:
@@ -92,6 +105,9 @@ with tempfile.TemporaryDirectory() as tmp:
         window.send_note()
         capture("workspace")
         assert len(window.rows) == 3
+        window.origin.setCurrentIndex(1)
+        assert len(window.rows) == 1 and window.rows[0]["live"]
+        window.origin.setCurrentIndex(0)
         window.disconnect()
         assert request("GET", route)[0] == 404
         dav.shutdown()

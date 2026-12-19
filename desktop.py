@@ -1,5 +1,6 @@
 """Native desktop host. The phone is the only browser required."""
 
+import shutil, re
 import os, sys, time, threading, http.client, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,7 +9,7 @@ if sys.platform == "win32" and (Path(__file__).parent / "PySide6" / "plugins").i
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = str(
         Path(__file__).parent / "PySide6" / "plugins" / "platforms"
     )
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QStackedWidget,
     QDialog,
+    QProgressBar,
 )
 import nexus as n
 from drive import Mount
@@ -137,13 +139,37 @@ def read_file(x, target, report):
         conn.close()
 
 
+def settings():
+    return QSettings("NexusLocal", "Desktop")
+
+
+def capacity(count):
+    if count >= 1024**3:
+        return f"{count/1024**3:.1f} GiB"
+    if count >= 1024**2:
+        return f"{count/1024**2:.1f} MiB"
+    return f"{count/1024:.1f} KiB" if count >= 1024 else f"{int(count)} B"
+
+
+def change_inbox(folder):
+    path = Path(folder).resolve(strict=True)
+    with tempfile.TemporaryFile(dir=path):
+        pass
+    with n.lock:
+        if any(not x["ready"] for x in n.items.values()):
+            raise OSError("Complete or cancel the current transfer first.")
+        n.ROOT = path
+    if not os.getenv("NEXUS_HOME"):
+        settings().setValue("inbox", str(path))
+
+
 class Desktop(QMainWindow):
     info = Signal(str)
     photo = Signal(bytes)
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("NEXUS  •  Phone workspace")
+        self.setWindowTitle("NEXUS 2.0  •  Phone workspace")
         self.setWindowIcon(QIcon(str(HERE / "nexus.ico")))
         self.setMinimumSize(940, 655)
         self.resize(1120, 740)
@@ -163,11 +189,15 @@ class Desktop(QMainWindow):
         icon = QLabel()
         icon.setPixmap(self.windowIcon().pixmap(36, 36))
         top.addWidget(icon)
-        top.addWidget(label("N E X U S", "brand"))
+        top.addWidget(label("N E X U S   /   2.0", "brand"))
         top.addStretch()
-        self.status = label("Waiting for phone", "mint")
+        self.status = label("Waiting for phone", "status")
         top.addWidget(self.status)
+        top.addWidget(button("Storage", self.storage))
         top.addWidget(button("Open inbox", lambda: self.open(n.ROOT)))
+        self.space = label("", "small")
+        body.addWidget(self.space)
+        self.next_disk = 0
         self.stack = QStackedWidget()
         body.addWidget(self.stack, 1)
         self.make_pair()
@@ -201,6 +231,109 @@ class Desktop(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    def storage(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("NEXUS • Storage")
+        dialog.resize(610, 460)
+        col = QVBoxLayout(dialog)
+        col.setContentsMargins(24, 24, 24, 24)
+        col.setSpacing(14)
+        col.addWidget(label("RECEIVE FILES", "mint"))
+        col.addWidget(label("Choose your inbox", "heading"))
+        folder = label(str(n.ROOT))
+        col.addWidget(folder)
+        bar = QProgressBar()
+        col.addWidget(bar)
+        details = label("")
+        col.addWidget(details)
+
+        def update():
+            folder.setText(str(n.ROOT))
+            try:
+                stats = shutil.disk_usage(n.ROOT)
+                bar.setValue(int(stats.used * 100 / stats.total))
+                details.setText(
+                    capacity(stats.free) + " free of " + capacity(stats.total)
+                )
+            except OSError:
+                details.setText("Folder unavailable. Choose another location.")
+
+        def pick_folder():
+            folder_name = QFileDialog.getExistingDirectory(
+                dialog, "Choose an inbox on your PC", str(n.ROOT)
+            )
+            if not folder_name:
+                return
+            try:
+                if (
+                    self.mount.letter
+                    and Path(folder_name).drive.upper() == self.mount.letter
+                ):
+                    raise OSError("Choose a local drive.")
+                change_inbox(folder_name)
+                self.next_disk = 0
+                update()
+            except OSError as e:
+                QMessageBox.warning(dialog, "Cannot change folder", str(e))
+
+        update()
+        actions = row(col)
+        actions.addWidget(button("Change folder", pick_folder, True))
+        actions.addWidget(button("Open inbox", lambda: self.open(n.ROOT)))
+        col.addWidget(
+            label(
+                "Only new transfers use this folder. Existing files stay in place. To resume an upload, select its original inbox."
+            )
+        )
+        col.addWidget(label("INTERRUPTED TRANSFERS", "mint"))
+        col.addWidget(
+            label(
+                "Scan a new code and select the same file from the same phone browser. Matching blocks are checked before reuse."
+            )
+        )
+
+        def clean():
+            with n.lock:
+                active = {x["path"] for x in n.items.values()}
+                abandoned = [
+                    p
+                    for p in n.ROOT.glob(".nexus-*.part")
+                    if re.fullmatch(r"[.]nexus-[0-9a-f]{64}[.]part", p.name)
+                    and p not in active
+                    and p.is_file()
+                    and not p.is_symlink()
+                ]
+            if not abandoned:
+                QMessageBox.information(
+                    dialog, "Storage", "No inactive partial uploads found."
+                )
+                return
+            if (
+                QMessageBox.question(
+                    dialog,
+                    "Clear incomplete files",
+                    f"Delete {len(abandoned)} incomplete uploads? You will lose their resume progress.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                != QMessageBox.Yes
+            ):
+                return
+            try:
+                with n.lock:
+                    for p in abandoned:
+                        if not any(x["path"] == p for x in n.items.values()):
+                            p.unlink(missing_ok=True)
+                update()
+                self.next_disk = 0
+            except OSError as e:
+                QMessageBox.warning(dialog, "Storage", str(e))
+
+        bottom = row(col)
+        bottom.addWidget(button("Clear inactive partial files", clean))
+        bottom.addWidget(button("Done", dialog.accept))
+        dialog.exec()
 
     def make_pair(self):
         page = QWidget()
@@ -256,9 +389,21 @@ class Desktop(QMainWindow):
                 "Drop files here to share directly. On the phone, tap Save to download."
             )
         )
+        self.summary = label("", "stats")
+        left.addWidget(self.summary)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.hide()
+        left.addWidget(self.progress)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search by file name")
-        left.addWidget(self.search)
+        filters = row(left)
+        filters.addWidget(self.search, 1)
+        self.origin = QComboBox()
+        self.origin.addItems(["All files", "Live phone", "Inbox", "PC"])
+        filters.addWidget(self.origin)
+        self.search.textChanged.connect(self.refresh)
+        self.origin.currentIndexChanged.connect(self.refresh)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["File name", "Location", "Size"])
         self.table.verticalHeader().hide()
@@ -446,6 +591,25 @@ class Desktop(QMainWindow):
         threading.Thread(target=run, daemon=True).start()
 
     def refresh(self):
+        if time.monotonic() >= self.next_disk:
+            self.next_disk = time.monotonic() + 4
+            try:
+                folder = str(n.ROOT)
+                self.space.setText(
+                    "INBOX     "
+                    + (
+                        folder
+                        if len(folder) <= 64
+                        else folder[:15] + "…" + folder[-45:]
+                    )
+                    + "     •     "
+                    + capacity(shutil.disk_usage(n.ROOT).free)
+                    + " free"
+                )
+            except OSError:
+                self.space.setText(
+                    "Inbox unavailable. Select Storage to change folders."
+                )
         with n.lock:
             if (n.peer and time.time() - n.last > 1800) or (
                 not n.peer and time.time() >= n.expiry
@@ -461,6 +625,7 @@ class Desktop(QMainWindow):
             self.stack.setCurrentIndex(int(bool(session)))
             self.memo.clear()
             self.search.clear()
+            self.origin.setCurrentIndex(0)
             self.previous = None
             self.signature = None
             self.rows = []
@@ -484,14 +649,33 @@ class Desktop(QMainWindow):
         if self.previous != text and not self.memo.hasFocus():
             self.memo.setPlainText(text)
             self.previous = text
-        sig = (files, self.search.text())
+        sending = [x for x in files if not x["ready"]]
+        self.progress.setVisible(bool(sending))
+        if sending:
+            x = sending[-1]
+            pct = 100 * x["offset"] / max(1, x["size"])
+            self.progress.setValue(int(pct))
+            rate = x.get("received", 0) / max(0.01, time.monotonic() - x["started"])
+            self.summary.setText(
+                f"Receiving   •   {capacity(x['offset'])} of {capacity(x['size'])}   •   {capacity(rate)}/s average"
+            )
+        else:
+            saved = [x for x in files if not x["pc"] and not x["live"]]
+            self.summary.setText(
+                f"{len(files)} shared    /    {len(saved)} received    /    {capacity(sum(x['size'] for x in saved))} saved"
+            )
+        sig = (files, self.search.text(), self.origin.currentIndex())
         if sig == self.signature:
             return
         self.signature = sig
         old = self.table.currentRow()
         uid = self.rows[old]["id"] if old >= 0 and old < len(self.rows) else None
         self.rows = [
-            x for x in files if self.search.text().casefold() in x["name"].casefold()
+            x
+            for x in files
+            if self.search.text().casefold() in x["name"].casefold()
+            and self.origin.currentIndex()
+            in (0, 3 if x["pc"] else 1 if x["live"] else 2)
         ]
         self.table.setRowCount(len(self.rows))
         self.table.setCurrentCell(-1, -1)
@@ -524,6 +708,17 @@ class Desktop(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("NEXUS")
+    if not os.getenv("NEXUS_HOME"):
+        path = settings().value("inbox", "")
+        if path:
+            if Path(path).is_dir():
+                n.ROOT = Path(path)
+            else:
+                QMessageBox.warning(
+                    None,
+                    "Inbox unavailable",
+                    "Your saved drive is missing. Select Storage to change folders. Using the default inbox for now.",
+                )
     try:
         server = n.start()
     except OSError as e:

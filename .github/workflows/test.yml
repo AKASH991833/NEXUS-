@@ -15,6 +15,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/native.py
       - run: python tests/browser.py
+      - run: python tests/recovery.py
   package:
     runs-on: windows-latest
     steps:

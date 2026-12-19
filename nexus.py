@@ -1,5 +1,6 @@
 """NEXUS private LAN workspace. Python 3.10+."""
 
+import zlib, hashlib
 import shutil, io, json, os, re, secrets, socket, sys, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -27,7 +28,7 @@ def reset():
         job["event"].set()
     jobs.clear()
     for item in items.values():
-        if not item["ready"]:
+        if not item["ready"] and not item.get("persistent"):
             try:
                 item["path"].unlink(missing_ok=True)
             except OSError:
@@ -173,12 +174,24 @@ class Handler(BaseHTTPRequestHandler):
                     if not peer and time.time() >= expiry:
                         reset()
                     visible = [
-                        {k: v for k, v in x.items() if k not in ("path", "busy")}
+                        {
+                            k: v
+                            for k, v in x.items()
+                            if k
+                            not in (
+                                "path",
+                                "busy",
+                                "persistent",
+                                "modified",
+                                "started",
+                            )
+                        }
                         for x in items.values()
                         if x["ready"] or x["pc"] == pc
                     ]
                     return self.reply(
                         dict(
+                            free=shutil.disk_usage(ROOT).free,
                             pc=pc,
                             paired=bool(peer),
                             online=time.time() - last < 8 and bool(peer),
@@ -247,11 +260,35 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             name = clean(str(p["name"]))
             uid = token()
+            # The browser holds a private, random resume ticket. An item ID
+            # is valid only in this session and cannot recover another upload.
+            ticket = p.get("ticket")
+            persistent = not pc and not live and bool(p.get("recover"))
+            if persistent and not (
+                isinstance(ticket, str) and re.fullmatch(r"[0-9a-f]{48}", ticket)
+            ):
+                ticket = secrets.token_hex(24)
             dest = ROOT / ("." + uid + ".part")
+            cached = 0
+            if persistent:
+                key = hashlib.sha256(
+                    json.dumps([ticket, name, size]).encode()
+                ).hexdigest()
+                dest = ROOT / (".nexus-" + key + ".part")
+                if dest.is_symlink():
+                    raise ValueError
+                if dest.exists():
+                    cached = dest.stat().st_size
+                    if cached > size:
+                        raise ValueError
             if not live:
-                if size > shutil.disk_usage(ROOT).free - 128 * 1024**2:
+                if size - cached > shutil.disk_usage(ROOT).free - 128 * 1024**2:
                     return self.reply("Insufficient PC disk space", 507)
-                dest.touch(exist_ok=False)
+                if persistent:
+                    for old, record in list(items.items()):
+                        if record["path"] == dest and not record["ready"]:
+                            del items[old]
+                dest.touch(exist_ok=persistent)
             items[uid] = dict(
                 id=uid,
                 name=name,
@@ -261,8 +298,13 @@ class Handler(BaseHTTPRequestHandler):
                 ready=live,
                 offset=0,
                 path=dest,
+                persistent=persistent,
+                started=time.monotonic(),
+                received=0,
             )
-            return self.reply({"id": uid})
+            return self.reply(
+                {"id": uid, "cached": cached, "ticket": ticket if persistent else None}
+            )
         uid = self.headers.get("X-Id") or p.get("id")
         if path == "/answer" and not pc:
             j = jobs.get(uid)
@@ -279,18 +321,34 @@ class Handler(BaseHTTPRequestHandler):
                 x["path"].unlink(missing_ok=True)
             del items[uid]
             return self.reply({})
-        if path == "/block" and pc == x["pc"] and not x["live"]:
+        if path in ("/block", "/reuse") and pc == x["pc"] and not x["live"]:
             if x["ready"] or int(self.headers["X-Offset"]) != x["offset"]:
                 return self.reply({"offset": x["offset"], "ready": x["ready"]})
-            if x["offset"] + len(data) > x["size"]:
-                raise ValueError
-            with x["path"].open("r+b") as f:
-                f.seek(x["offset"])
-                f.write(data)
-            next_offset = x["offset"] + len(data)
+            remaining = x["size"] - x["offset"]
+            length = min(CHUNK, remaining)
+            if path == "/reuse":
+                if not x["persistent"] or not length:
+                    raise ValueError
+                with x["path"].open("rb") as f:
+                    f.seek(x["offset"])
+                    block = f.read(length)
+                if len(block) != length or zlib.crc32(block) != p["crc"]:
+                    return self.reply({"offset": x["offset"], "ready": False})
+            else:
+                if len(data) != length:
+                    raise ValueError
+                if "X-CRC32" in self.headers and zlib.crc32(data) != int(
+                    self.headers["X-CRC32"]
+                ):
+                    return self.reply("Checksum mismatch", 422)
+                with x["path"].open("r+b") as f:
+                    f.seek(x["offset"])
+                    f.write(data)
+                x["received"] += length
+            next_offset = x["offset"] + length
             if next_offset == x["size"]:
                 # A unique directory prevents filename collisions and overwrites.
-                folder = ROOT / uid[:12]
+                folder = x["path"].parent / uid[:12]
                 folder.mkdir(exist_ok=True)
                 target = folder / x["name"]
                 x["path"].replace(target)

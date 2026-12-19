@@ -70,6 +70,7 @@ function showQR() {
 $("ip").onchange = showQR;
 function render() {
   const { pc, paired, online, ips, files, note } = state;
+  $("capacity").textContent = size(state.free) + " available on PC";
   $("role").textContent = pc ? "DESKTOP  /  HOST" : "MOBILE  /  GUEST";
   $("status").textContent = paired
     ? online
@@ -79,6 +80,7 @@ function render() {
   $("pair").hidden = paired || !pc;
   $("desk").hidden = !paired;
   if (!paired) {
+    $("receipt").textContent = "";
     $("msg").value = "";
     dirty = false;
     signature = "";
@@ -194,6 +196,26 @@ async function poll() {
   }
   if (!stopped) setTimeout(poll, held.size ? 100 : 1100);
 }
+// CRCs detect accidental block changes. They are not authentication.
+const crcTable = Uint32Array.from({ length: 256 }, (_, v) => {
+  for (let i = 0; i < 8; i++) v = (v >>> 1) ^ (v & 1 ? 0xedb88320 : 0);
+  return v >>> 0;
+});
+function checksum(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++)
+    crc = crcTable[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
+  return ~crc >>> 0;
+}
+function stored(k, v) {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else if (v !== undefined) localStorage.setItem(k, v);
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
 function upload(file, live) {
   const row = el("div", "", $("queue"));
   row.className = "row";
@@ -221,7 +243,22 @@ function upload(file, live) {
       return;
     }
     try {
-      id = (await api("new", { name: file.name, size: file.size, live })).id;
+      const recover = !live && !state.pc;
+      const key = "nexus.v2." + JSON.stringify([file.name, file.size]);
+      const entry = await api("new", {
+        name: file.name,
+        size: file.size,
+        live,
+        recover,
+        ticket: recover ? stored(key) : null,
+      });
+      id = entry.id;
+      if (recover) stored(key, entry.ticket);
+      let reused = 0;
+      const forget = () => {
+        if (recover && stored(key) === entry.ticket) stored(key, null);
+      };
+
       if (live) {
         generation++;
         held.set(id, file);
@@ -237,18 +274,41 @@ function upload(file, live) {
         }
         const t = performance.now();
         try {
-          const r = await api("block", file.slice(offset, offset + 4194304), {
-            "X-Id": id,
-            "X-Offset": offset,
-          });
+          const slice = file.slice(offset, offset + 4194304);
+          const crc = checksum(new Uint8Array(await slice.arrayBuffer()));
+          const headers = { "X-Id": id, "X-Offset": offset };
+          let r;
+          if (slice.size && offset + slice.size <= entry.cached) {
+            status.textContent = "Checking saved blocks…";
+            r = await api("reuse", { crc }, headers);
+            if (r.offset > offset) reused += r.offset - offset;
+          }
+          if (!r || r.offset === offset)
+            r = await api("block", slice, { ...headers, "X-CRC32": crc });
           const rate =
             ((r.offset - offset) * 1000) / Math.max(1, performance.now() - t);
           offset = r.offset;
           meter.value = offset;
           failures = 0;
           status.textContent =
-            size(offset) + " / " + size(file.size) + " · " + size(rate) + "/s";
+            size(offset) +
+            " / " +
+            size(file.size) +
+            " · " +
+            size(rate) +
+            "/s" +
+            (reused ? " · " + size(reused) + " reused" : "") +
+            " · " +
+            Math.ceil((file.size - offset) / Math.max(1, rate)) +
+            "s left";
           if (r.ready) {
+            $("error").textContent="";
+            forget();
+            $("receipt").textContent =
+              file.name +
+              " • Saved on PC" +
+              (reused ? " • " + size(reused) + " reused" : "");
+
             row.remove();
             return;
           }
@@ -266,7 +326,10 @@ function upload(file, live) {
           await new Promise((r) => setTimeout(r, 900));
         }
       }
-      if (cancelled) await api("remove", { id });
+      if (cancelled) {
+        await api("remove", { id });
+        forget();
+      }
       row.remove();
     } catch (e) {
       row.remove();
