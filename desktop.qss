@@ -1,0 +1,19 @@
+QWidget { background:#0c121d; color:#eaf1fa; font: 14px "Segoe UI","DejaVu Sans"; }
+QFrame#panel {background:#141f30; border:1px solid #28374d; border-radius:20px}
+QLabel {background:transparent;color:#adbed2}
+QLabel#mint {color:#7ae5c3; font-weight:600; font-size:13px}
+QLabel#heading {font-size:22px;font-weight:600;color:#fff}
+QLabel#hero {font-size:40px;font-weight:700;color:#fff}
+QLabel#brand {font-size:19px;font-weight:700;color:#fff}
+QLabel#intro {font-size:18px}
+QLabel#small {color:#98acc4;font-size:12px}
+QPushButton,QComboBox,QLineEdit,QPlainTextEdit {background:#1d2b40;border:1px solid #34465e;border-radius:9px;padding:10px 13px}
+QPushButton:hover,QLineEdit:focus,QPlainTextEdit:focus {border-color:#6ee4c0}
+QPushButton#primary {background:#87edcc;color:#08241e;font-weight:600}
+QPushButton#primary:hover {background:#b0ffe6}
+QPushButton:disabled {color:#8293aa;background:#172234}
+QTableWidget {border:none;background:#141f30;selection-background-color:#254958;selection-color:white}
+QHeaderView::section {background:#1b293e;padding:9px;color:#a3bdd7;border:none}
+QTableWidget::item {padding:5px;border-bottom:1px solid #22344b}
+QMenu::item {padding:10px 18px}
+QMenu::item:selected {background:#254958}

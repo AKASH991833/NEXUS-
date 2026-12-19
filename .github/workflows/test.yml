@@ -1,5 +1,5 @@
-name: Test Nexus
-on: [push, pull_request]
+name: NEXUS Desktop
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -11,6 +11,27 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m unittest discover -s tests
-      - run: pip install playwright pillow zxing-cpp
+      - run: pip install -r requirements.txt playwright pillow zxing-cpp
       - run: python -m playwright install --with-deps chromium
+      - run: python tests/native.py
       - run: python tests/browser.py
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: choco install nsis -y --no-progress
+      - run: .\Build-Windows.ps1
+      - name: Exercise bundled Windows runtime and Qt
+        run: |
+          cd packaging/out/NEXUS
+          $env:QT_QPA_PLATFORM = "offscreen"
+          .\runtime\python.exe -c "import desktop as d; a=d.QApplication([]); s=d.n.start(); w=d.Desktop(); assert w.image.pixmap().width()>0; w.close(); s.server_close()"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Windows-x64
+          path: |
+            packaging/out/NEXUS-Setup.exe
+            packaging/out/NEXUS-Portable-x64.zip

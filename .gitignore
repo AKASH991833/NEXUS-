@@ -4,3 +4,6 @@ runtime/
 .venv/
 *.part
 NEXUS-Windows-x64.zip
+
+packaging/cache/
+packaging/out/

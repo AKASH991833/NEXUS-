@@ -218,6 +218,10 @@ class Handler(BaseHTTPRequestHandler):
                     or (x["live"] and not pc)
                 ):
                     return self.reply("Unavailable", 404)
+            if x.get("direct") and (
+                not x["path"].is_file() or x["path"].stat().st_mtime_ns != x["modified"]
+            ):
+                return self.reply("Source changed. Share it again.", 409)
             self.stream(x, path.startswith("/view/"), key)
         except (KeyError, TypeError, ValueError, UnicodeError):
             self.reply("Invalid request", 400)
@@ -355,6 +359,9 @@ class Handler(BaseHTTPRequestHandler):
                     block = job.get("data")
                 if not block:
                     return
+                with lock:
+                    if items.get(x["id"]) is not x or key not in (admin, peer):
+                        return
                 self.wfile.write(block)
                 start += len(block)
         finally:
@@ -362,12 +369,18 @@ class Handler(BaseHTTPRequestHandler):
                 f.close()
 
 
-if __name__ == "__main__":
+def start():
+    global ips, port, allowed, server
     ROOT.mkdir(parents=True, exist_ok=True)
     ips = [os.environ["NEXUS_IP"]] if os.getenv("NEXUS_IP") else addresses()
     port = int(os.getenv("NEXUS_PORT", "8787"))
     allowed = {f"{ip}:{port}" for ip in ips + ["127.0.0.1"]}
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    return server
+
+
+if __name__ == "__main__":
+    start()
     url = f"http://127.0.0.1:{port}/#{admin}"
     print("Open on this PC only:", url, "\nFolder:", ROOT, flush=True)
     if not os.getenv("NEXUS_HEADLESS"):
